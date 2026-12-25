@@ -1,0 +1,14 @@
+# Optional systemd user service — NOT enabled. To use:
+#   cp server/senses-server.service ~/.config/systemd/user/
+#   systemctl --user enable --now senses-server
+[Unit]
+Description=Local senses server (YOLO + PaddleOCR)
+After=network.target
+
+[Service]
+WorkingDirectory=%h/workspace/senses
+ExecStart=%h/workspace/senses/bin/serve.sh
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

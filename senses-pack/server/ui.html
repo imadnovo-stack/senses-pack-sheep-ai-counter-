@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>لوحة الحواس المحلية</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#eee}
+  header{padding:10px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  h1{font-size:17px;margin:0;flex:1}
+  button,select{font-size:15px;padding:10px 14px;border-radius:10px;border:0;background:#2a2a2a;color:#eee}
+  button.primary{background:#0a7d4f;color:#fff} button.danger{background:#8c2b2b;color:#fff}
+  #stage{position:relative;width:100%;height:calc(100dvh - 170px);background:#000;overflow:hidden}
+  video{width:100%;height:100%;object-fit:contain}
+  .box{position:absolute;border:2px solid #2ee66b;border-radius:6px;pointer-events:none}
+  .tag{position:absolute;transform:translateY(-100%);background:rgba(0,0,0,.82);color:#fff;
+       padding:3px 8px;border-radius:8px;font-size:14px;white-space:nowrap;pointer-events:auto;cursor:pointer}
+  .tag b{color:#ffd54d;font-size:16px}
+  #status{padding:8px 14px;font-size:14px;color:#bbb}
+  #privacy{padding:0 14px 12px;font-size:13px;color:#999}
+  #detail{padding:0 14px 14px;font-size:14px} #detail a{color:#6fc3ff;margin-inline-end:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>الحواس المحلية — أسعار حية</h1>
+  <select id="market">
+    <option value="us">أمريكا $</option><option value="dz">الجزائر دج</option>
+    <option value="eu">أوروبا €</option>
+  </select>
+  <button id="switch">أمامية/خلفية</button>
+  <button id="toggle" class="primary">تشغيل الكاميرا</button>
+</header>
+<div id="stage"><video id="video" playsinline muted></video><div id="overlay"></div></div>
+<div id="status">الكاميرا مطفأة. النماذج محلية: YOLO + PaddleOCR.</div>
+<div id="detail"></div>
+<div id="privacy">الخصوصية: الإطارات تتحلل في الخادم المحلي أثناء التشغيل فقط، وما تتخزنش. الأسعار الظاهرة من ملصق الرف المقروء؛ روابط البحث غير مؤكدة وما نخترعوش أسعار.</div>
+<script>
+const video=document.getElementById('video'), overlay=document.getElementById('overlay'),
+ statusEl=document.getElementById('status'), toggle=document.getElementById('toggle'),
+ detail=document.getElementById('detail');
+const token=new URLSearchParams(location.search).get('token')||'';
+let stream=null, facing='environment', running=false, busy=false, lastResult=null;
+
+async function start(){
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280}},audio:false});
+  video.srcObject=stream; await video.play();
+  running=true; toggle.textContent='إيقاف'; toggle.className='danger';
+  statusEl.textContent='المسح خدام… وجّه الكاميرا وثبّتها على الرف.';
+  loop();
+}
+function stop(){
+  running=false;
+  if(stream){stream.getTracks().forEach(t=>t.stop()); stream=null;}
+  overlay.innerHTML=''; toggle.textContent='تشغيل الكاميرا'; toggle.className='primary';
+  statusEl.textContent='الكاميرا مطفأة.';
+}
+toggle.onclick=async()=>{ try{ running?stop():await start(); }
+  catch(e){ statusEl.textContent='تعذر فتح الكاميرا: '+e.message+' (الكاميرا تحتاج HTTPS أو localhost)'; } };
+document.getElementById('switch').onclick=async()=>{
+  facing = facing==='environment' ? 'user' : 'environment';
+  if(running){ stop(); await start(); } };
+
+const canvas=document.createElement('canvas');
+async function loop(){
+  while(running){
+    if(!busy && video.videoWidth){
+      busy=true;
+      try{
+        const scale=Math.min(1,960/video.videoWidth);
+        canvas.width=video.videoWidth*scale; canvas.height=video.videoHeight*scale;
+        canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+        const t0=performance.now();
+        const r=await fetch('/api/frame'+(token?'?token='+token:''),{method:'POST',
+          headers:{'Content-Type':'application/json','X-Token':token},
+          body:JSON.stringify({image:canvas.toDataURL('image/jpeg',.8),
+                               market:document.getElementById('market').value})});
+        const data=await r.json();
+        if(data.ok){ lastResult=data; draw(data);
+          statusEl.textContent=`${data.products.length} منتج · تحليل ${data.total_ms}ms`+
+            ` (YOLO ${data.yolo_ms} + OCR ${data.ocr_ms}) · شبكة ${Math.round(performance.now()-t0)}ms`;
+        } else statusEl.textContent='خطأ: '+data.error;
+      }catch(e){ statusEl.textContent='خطأ اتصال: '+e.message; }
+      busy=false;
+    }
+    await new Promise(r=>setTimeout(r,250));
+  }
+}
+function draw(data){
+  const stage=document.getElementById('stage').getBoundingClientRect();
+  const scale=Math.min(stage.width/data.width, stage.height/data.height);
+  const ox=(stage.width-data.width*scale)/2, oy=(stage.height-data.height*scale)/2;
+  overlay.innerHTML='';
+  data.products.slice(0,12).forEach((p,i)=>{
+    const [x1,y1,x2,y2]=p.box;
+    const box=document.createElement('div'); box.className='box';
+    box.style.cssText=`left:${ox+x1*scale}px;top:${oy+y1*scale}px;width:${(x2-x1)*scale}px;height:${(y2-y1)*scale}px`;
+    const tag=document.createElement('div'); tag.className='tag';
+    tag.style.cssText=`left:${ox+x1*scale}px;top:${Math.max(28,oy+y1*scale)}px`;
+    const name=p.ocr_text||p.label_ar;
+    tag.innerHTML=p.price_tag?`${name} · <b>${p.price_tag}</b>`:`${name} · ؟`;
+    tag.onclick=()=>{
+      detail.innerHTML=`<b>${name}</b> (${p.label} ${Math.round(p.conf*100)}%)<br>`+
+        (p.price_tag?`سعر الملصق: ${p.price_tag}<br>`:'ما بانش سعر ملصق — ابحث: ')+
+        p.search_links.map(l=>`<a href="${l.url}" target="_blank" rel="noopener">${l.name}</a>`).join('');
+    };
+    overlay.append(box,tag);
+  });
+}
+</script>
+</body>
+</html>
